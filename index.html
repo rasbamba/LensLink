@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LensLink · Camera viewer</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head>
+<body>
+<header><div><strong><svg width="33" height="33" viewBox="0 0 32 32"><rect width="32" height="32" rx="10" fill="#08765c"/><g stroke="white" fill="none" stroke-width="2.1"><circle cx="16" cy="16" r="10"/><path d="M6 16h6l5-10M26 16h-6l-5 10M11 7l9 15M21 25L12 10"/></g></svg>LensLink</strong><button id="help">How it works</button></div></header>
+<main>
+<div class="row"><h1 id="title">Camera viewer</h1><span id="badge" role="status">Waiting for phone</span></div>
+<div class="layout">
+<section id="monitor">
+<div id="screen">
+<video autoplay muted playsinline></video>
+<div id="empty">
+<svg viewBox="0 0 280 128" width="252" fill="none" stroke="#92e2c5" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<ellipse cx="145" cy="113" rx="128" ry="6" fill="#091a1d" stroke="none"/>
+<g transform="rotate(-9 53 64)"><rect x="28" y="12" width="53" height="99" rx="10" fill="#254647"/><rect x="34" y="19" width="41" height="84" rx="6" stroke="none" fill="#153234"/><path d="M48 20h13M49 102h11"/><circle cx="54" cy="60" r="12"/><circle cx="54" cy="60" r="5" fill="#92e2c5"/></g>
+<path stroke-dasharray="2 7" d="M94 61h37"/><path d="m125 55 6 6-6 6"/>
+<rect x="144" y="27" width="111" height="77" rx="6" fill="#234244"/><rect x="151" y="34" width="97" height="63" rx="2" fill="#122d30" stroke="none"/>
+<path d="M134 104h131l-7 7H141z" fill="#61968c"/>
+<path d="M178 56V46h11m21 0h11v10m0 18v10h-11m-21 0h-11V74"/><circle cx="200" cy="65" r="7" fill="#92e2c5"/>
+</svg>
+<h2 id="message">Ready to connect</h2><p id="hint">Scan the QR code to see your phone’s camera here.</p>
+<button id="start" hidden>Start camera</button>
+</div></div>
+<div class="bar">
+<label id="zoomLabel">Zoom <input type="range" min="1" max="4" step=".1" value="1" disabled><output>1.0×</output></label>
+<button id="snap" disabled><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>Capture</button>
+<button id="light" hidden>Light off</button><button id="flip" hidden>Flip</button>
+<button id="full" aria-label="Toggle full screen" title="Full screen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+</div>
+</section>
+<aside id="panel">
+<h2>Connect your phone</h2><p>Use your phone’s camera to scan this one-time code.</p>
+<img id="qr" alt="Pairing QR code" hidden>
+<small id="expiry">Creating link…</small>
+<button id="copy" disabled>Copy pairing link</button>
+</aside>
+</div>
+<p id="notice" role="status"></p>
+<section id="photos"><h2>Captures <span id="count">0</span></h2>
+<div id="gallery"><p id="placeholder">Your photos will appear here. Download them before closing this tab.</p></div></section>
+</main>
+<dialog><h2>How it works</h2><ol><li>Open LensLink on your computer. Connect both devices to the same Wi-Fi.</li><li>Scan the QR code with your phone or send yourself the pairing link. Keep it private.</li><li>Tap Start camera and allow camera access. Keep the phone page open.</li><li>Use Zoom on the PC to enlarge the center. Capture saves that crop to this tab. Download photos you want to keep.</li></ol><p>For close-ups, start a little farther away and move slowly until the image is sharp. Use Light if available.</p><form method="dialog"><button>Got it</button></form></dialog>
+</body></html>
