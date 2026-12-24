@@ -1,12 +1,47 @@
 'use strict'
 const $=s=>document.querySelector(s), video=$('video'), monitor=$('#monitor'), panel=$('#panel')
-const key=location.hash.slice(1), phone=!!key, zoom=$('input'), badge=$('#badge')
+const key=location.hash.slice(1), phone=!!key, zoom=$('input[type=range]'), badge=$('#badge')
 const start=$('#start'), snap=$('#snap'), light=$('#light'), flip=$('#flip')
-let ws,pc,stream,ended=false,back=true,lit=false,link,deadline,disconnectTimer,joinTimer
+let pc,stream,ended=false,back=true,lit=false,link,deadline,disconnectTimer,joinTimer
 const notice=t=>$('#notice').textContent=t
 const status=t=>{badge.textContent=t;badge.classList.toggle('live',t==='Live')}
 const message=(t,p)=>{$('#message').textContent=t;$('#hint').textContent=p}
-const send=data=>{if(ws?.readyState===1)ws.send(JSON.stringify(data))}
+let session
+async function request(body){
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),15000)
+  try{
+    const response=await fetch('/pair',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(body),signal:controller.signal,keepalive:!!body.close})
+    if(!response.ok)throw Error('Pairing unavailable')
+    return await response.json()
+  }finally{clearTimeout(timer)}
+}
+function send(data){
+  const current=session
+  current.outgoing=current.outgoing.then(async()=>{
+    if(!ended&&current===session)await request({id:current.id,...data})
+  }).catch(()=>{if(current===session)end('Pairing connection lost')})
+}
+async function run(current){
+  const active=()=>current===session&&!ended
+  try{
+    const first=await request(phone?{join:key}:{create:true})
+    current.id=first.id
+    if(!active())return
+    await receive(first)
+    while(active()){
+      await new Promise(resolve=>setTimeout(resolve,pc?.connectionState==='connected'?2500:650))
+      if(!active())return
+      const {events}=await request({id:current.id,poll:true})
+      for(const event of events){
+        if(!active())return
+        await receive(event)
+      }
+    }
+  }catch{if(active())end('Pairing server unavailable')}
+}
+
 $('#help').onclick=()=>$('dialog').showModal()
 function panelText(title,description,label,action){
   panel.replaceChildren()
@@ -20,7 +55,7 @@ function end(reason='Session ended'){
   ended=true
   clearTimeout(disconnectTimer);clearTimeout(joinTimer);clearInterval(deadline)
   stream?.getTracks().forEach(t=>t.stop())
-  pc?.close();ws?.close();video.srcObject=null
+  pc?.close();if(session?.id)request({id:session.id,close:true}).catch(()=>{});video.srcObject=null
   monitor.classList.remove('playing')
   start.hidden=light.hidden=flip.hidden=true
   snap.disabled=zoom.disabled=true
@@ -117,17 +152,19 @@ function connect(){
     message('Ready to connect','Scan the QR code to see your phone’s camera here.')
     panel.replaceChildren(...template.cloneNode(true).childNodes)
   }
+  if(location.protocol==='file:')return end('Start the Node server first')
   if(!window.isSecureContext)return end('Open LensLink over HTTPS')
-  const socket=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/pair')
-  socket.onopen=()=>send(phone?{join:key}:{create:true})
-  socket.onclose=()=>{if(socket===ws)end('Connection closed')}
-  socket.onmessage=async e=>{
-    if(socket!==ws||ended)return
-    const d=JSON.parse(e.data)
+  session={outgoing:Promise.resolve()}
+  run(session)
+}
+async function receive(d){
     try{
       if(d.link){
         link=d.link
-        $('#qr').src=d.qr;$('#qr').hidden=false
+        const image=$('#qr')
+        image.onerror=()=>{image.hidden=true;notice('QR image unavailable. Use Copy pairing link instead.')}
+        image.src=d.qr;image.hidden=false
+        $('#linkField').value=link;$('#linkField').hidden=false
         const copy=$('#copy');copy.disabled=false
         copy.onclick=async()=>{
           try{await navigator.clipboard.writeText(link);copy.textContent='Copied';setTimeout(()=>copy.textContent='Copy pairing link',1800)}
@@ -144,7 +181,6 @@ function connect(){
       else if(d.signal)await signal(d.signal)
       else end(d.expired?'Code expired':d.invalid?'Code expired or already used':'Session ended')
     }catch{end('Unable to connect')}
-  }
 }
 zoom.oninput=()=>{video.style.transform='scale('+zoom.value+')';$('output').value=(+zoom.value).toFixed(1)+'×'}
 snap.onclick=()=>{

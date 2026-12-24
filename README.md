@@ -19,8 +19,12 @@ Use a phone as a live camera and capture frames on a computer. No accounts or mi
 
 ## Connection and privacy
 
-WebRTC sends video directly between browsers. The server exchanges connection details over WebSocket and generates QR codes. It does not record video or store captures. Keep the link private. Only use a server you trust. No STUN or TURN service is configured. If pairing succeeds but video fails, check VPNs, firewall policies and Wi-Fi client isolation. Try a different shared network.
+WebRTC sends video directly between browsers. The server exchanges connection details over HTTPS and generates QR codes. It does not record video or store captures. Keep the link private. Only use a server you trust. No STUN or TURN service is configured. If pairing succeeds but video fails, check VPNs, firewall policies and Wi-Fi client isolation. Try a different shared network.
 
 ## Local development
 
-Install Node.js 22 or 24, run `npm ci` and `npm start`, then open http://localhost:3000. For a same-computer test paste the pairing link into another tab. For two devices use a trusted HTTPS host with WebSocket support and the original Host header preserved. A localhost link points back to the device opening it.
+Install Node.js 22 or 24, run `npm ci` and `npm start`, then open http://localhost:3000. For a same-computer test paste the pairing link into another tab. For two devices use a trusted HTTPS host with the original Host header preserved. A localhost link points back to the device opening it.
+
+## Updating from 1.0 to 1.1
+
+Extract this archive and replace the files at the root of your existing repository in one commit. Keep the existing Render service. Deploy the latest commit if automatic deployment is off. Refresh the viewer and look for the private link field below the QR code. This version uses HTTP POST requests for pairing and an SVG QR image. If the pairing server is unavailable, choose New pairing. Keep the link private and never post it in screenshots.
