@@ -38,3 +38,4 @@ dialog{max-width:min(440px,93%)}dialog::backdrop{background:#07181799}dialog but
 #monitor:fullscreen #screen{min-height:0}
 @media(max-width:850px){.layout{grid-template-columns:1fr}#panel{grid-row:1}#screen{min-height:310px}#panel{text-align:center}aside h2{justify-content:center}.bar{padding:12px}#badge{font-size:11px;padding:6px 9px}#zoomLabel{font-size:12px;gap:4px}#snap{padding:12px}header div{height:62px}#empty svg{max-width:70%}.row{margin:18px 0}}
 #linkField{width:100%;padding:10px;border:1px solid #bfd4ce;border-radius:8px;color:#234843;background:#f4faf7;font-size:13px}#qr{width:224px}
+#remote{position:absolute;width:100%;height:100%;object-fit:contain;background:#081315}

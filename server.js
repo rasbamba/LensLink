@@ -6,6 +6,7 @@ const server = http.createServer((req,res)=>{
   res.setHeader('Referrer-Policy','no-referrer')
   res.setHeader('Permissions-Policy','microphone=(), camera=(self)')
   res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'")
+  if(req.url==='/frame')return frame(req,res).catch(()=>res.destroy())
   if(req.url==='/pair')return pair(req,res).catch(()=>{res.writeHead(400);res.end()})
   if(!Object.hasOwn(files,req.url)){res.writeHead(404);return res.end()}
   const [file,type]=files[req.url]
@@ -16,6 +17,7 @@ const invites=new Map(), clients=new Map()
 const token=()=>crypto.randomBytes(24).toString('base64url')
 function release(client){
   clients.delete(client.id)
+  client.frame=null;client.peer && (client.peer.frame=null)
   if(client.key)invites.delete(client.key)
   if(client.peer){
     client.peer.events=[{end:true}]
@@ -57,6 +59,7 @@ async function pair(req,res){
       const svg=await qr.toString(link,{type:'svg',margin:4,width:420,color:{dark:'#102c2a'}})
       return reply({id:client.id,link,qr:'data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64')})
     }
+    client.camera=true
     const viewer=invites.get(data.join)
     if(!viewer||Date.now()>=viewer.expires)return reply({invalid:true})
     invites.delete(data.join)
@@ -78,3 +81,35 @@ async function pair(req,res){
   reply({})
 }
 server.listen(process.env.PORT||3000,process.env.HOST||'0.0.0.0',()=>console.log('LensLink running on port',server.address().port))
+
+// One bounded encrypted frame per viewer. A read consumes it.
+async function frame(req,res){
+  const done=code=>{res.writeHead(code);res.end()}
+  if(req.method!=='POST'||!['https://'+req.headers.host,'http://'+req.headers.host].includes(req.headers.origin))return done(403)
+  const client=clients.get(req.headers['x-session'])
+  if(!client?.peer)return done(410)
+  if(client.camera){
+    const parts=[]
+    let size=0
+    for await(const part of req){
+      size+=part.length
+      if(size>524288)return done(413)
+      parts.push(part)
+    }
+    if(!client.peer||!clients.has(client.id)||size<29)return done(400)
+    client.peer.frame=Buffer.concat(parts)
+    client.peer.wake?.()
+    return done(204)
+  }
+  if(client.wake)return done(409)
+  if(!client.frame)await new Promise(resolve=>{
+    const timer=setTimeout(resolve,3000)
+    client.wake=()=>{clearTimeout(timer);resolve()}
+    res.once('close',client.wake)
+  })
+  client.wake=null
+  if(!client.frame)return done(204)
+  res.setHeader('Content-Type','application/octet-stream')
+  res.end(client.frame)
+  client.frame=null
+}

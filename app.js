@@ -4,9 +4,77 @@ const key=location.hash.slice(1), phone=!!key, zoom=$('input[type=range]'), badg
 const start=$('#start'), snap=$('#snap'), light=$('#light'), flip=$('#flip')
 let pc,stream,ended=false,back=true,lit=false,link,deadline,disconnectTimer,joinTimer
 const notice=t=>$('#notice').textContent=t
-const status=t=>{badge.textContent=t;badge.classList.toggle('live',t==='Live')}
+const status=t=>{badge.textContent=t;badge.classList.toggle('live',t.startsWith('Live'))}
 const message=(t,p)=>{$('#message').textContent=t;$('#hint').textContent=p}
 let session
+const remote=$('#remote')
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+async function exchange(s){
+  const pair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveKey'])
+  const pub=await crypto.subtle.exportKey('jwk',pair.publicKey)
+  if(session===s&&!ended)send({signal:{pub}})
+  return pair.privateKey
+}
+async function setKey(s,pub){
+  const publicKey=await crypto.subtle.importKey('jwk',pub,{name:'ECDH',namedCurve:'P-256'},false,[])
+  s.secret=await crypto.subtle.deriveKey({name:'ECDH',public:publicKey},await s.privateKey,
+    {name:'AES-GCM',length:256},false,[phone?'encrypt':'decrypt'])
+  if(s.pending&&s===session)relay()
+}
+function relay(){
+  const s=session
+  if(ended||s.relay)return
+  s.pending=true
+  if(!s.secret||(phone&&!stream))return
+  s.relay=true
+  clearTimeout(joinTimer);clearTimeout(disconnectTimer)
+  send({signal:{relay:true}})
+  pc?.close()
+  status('Connecting')
+  if(!phone){video.srcObject=null;snap.disabled=true}
+  notice('Using encrypted internet relay. Mobile data charges may apply.')
+  pump(s).catch(()=>{if(s===session&&!ended)end('Internet relay interrupted')})
+}
+async function pump(s){
+  const active=()=>session===s&&!ended
+  const canvas=document.createElement('canvas')
+  const options={method:'POST',headers:{'X-Session':s.id},cache:'no-store'}
+  let last=Date.now(),first=true
+  while(active()){
+    const begin=Date.now()
+    if(begin-last>20000)throw Error('Stalled')
+    if(phone){
+      if(video.readyState<2||!video.videoWidth){await wait(100);continue}
+      const scale=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight))
+      const w=Math.round(video.videoWidth*scale),h=Math.round(video.videoHeight*scale)
+      if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+      canvas.getContext('2d').drawImage(video,0,0,w,h)
+      const jpg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.76))
+      const iv=crypto.getRandomValues(new Uint8Array(12))
+      const frame=await crypto.subtle.encrypt({name:'AES-GCM',iv},s.secret,await jpg.arrayBuffer())
+      if(!active())return
+      const result=await fetch('/frame',{...options,body:new Blob([iv,frame]),signal:AbortSignal.timeout(12000)})
+      if(!result.ok)throw Error('Upload failed')
+      await wait(Math.max(0,160-(Date.now()-begin)))
+    }else{
+      const result=await fetch('/frame',{...options,signal:AbortSignal.timeout(12000)})
+      if(result.status===204)continue
+      if(!result.ok)throw Error('Download failed')
+      const data=new Uint8Array(await result.arrayBuffer())
+      const jpg=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(0,12)},s.secret,data.slice(12))
+      const image=await createImageBitmap(new Blob([jpg],{type:'image/jpeg'}))
+      if(!active()){image.close();return}
+      if(remote.width!==image.width||remote.height!==image.height){remote.width=image.width;remote.height=image.height}
+      remote.getContext('2d').drawImage(image,0,0)
+      image.close()
+      remote.hidden=false
+      monitor.classList.add('playing')
+      snap.disabled=zoom.disabled=false
+    }
+    last=Date.now()
+    if(first&&active()){first=false;status('Live · Relay')}
+  }
+}
 async function request(body){
   const controller=new AbortController()
   const timer=setTimeout(()=>controller.abort(),15000)
@@ -53,6 +121,7 @@ function panelText(title,description,label,action){
 function end(reason='Session ended'){
   if(ended)return
   ended=true
+  remote.hidden=true;remote.width=1;remote.height=1
   clearTimeout(disconnectTimer);clearTimeout(joinTimer);clearInterval(deadline)
   stream?.getTracks().forEach(t=>t.stop())
   pc?.close();if(session?.id)request({id:session.id,close:true}).catch(()=>{});video.srcObject=null
@@ -64,7 +133,7 @@ function end(reason='Session ended'){
   panelText(reason,phone?'Scan a new code from the computer.':'Your captures stay in this tab until you close or reload it.',phone?'Open viewer':'New pairing',()=>phone?location.replace('/'):connect())
 }
 function live(){
-  if(ended||!pc||pc.connectionState!=='connected'||video.readyState<2)return
+  if(ended||session.relay||!pc||pc.connectionState!=='connected'||video.readyState<2)return
   clearTimeout(joinTimer);status('Live');notice('')
   monitor.classList.add('playing')
   if(!phone){snap.disabled=zoom.disabled=false}
@@ -76,18 +145,26 @@ function setup(){
   peer.onicecandidate=e=>{if(e.candidate&&peer===pc)send({signal:{candidate:e.candidate}})}
   peer.ontrack=e=>{video.srcObject=e.streams[0]}
   peer.onconnectionstatechange=()=>{
-    if(ended||peer!==pc)return
+    if(ended||peer!==pc||session.relay)return
     if(peer.connectionState==='connected'){clearTimeout(disconnectTimer);live()}
-    if(peer.connectionState==='failed')end('Check your Wi-Fi connection')
+    if(peer.connectionState==='failed')relay()
     if(peer.connectionState==='disconnected'){
       status('Reconnecting');snap.disabled=true
-      disconnectTimer=setTimeout(()=>end('Connection lost'),10000)
+      disconnectTimer=setTimeout(relay,3500)
     }
   }
 }
 async function signal(data){
   const peer=pc
+  if(data.pub)return setKey(session,data.pub)
+  if(data.relay)return relay()
+  if(session.relay)return
+  if(!peer)return relay()
   if(data.description){
+    if(!phone){
+      message('Camera started','Trying a direct connection, then the internet relay.')
+      joinTimer=setTimeout(relay,8000)
+    }
     await peer.setRemoteDescription(data.description)
     if(!phone){
       await peer.setLocalDescription(await peer.createAnswer())
@@ -114,19 +191,20 @@ start.onclick=async()=>{
     start.hidden=true;flip.hidden=false
     monitor.classList.add('playing')
     status('Connecting')
+    if(session.pending||!pc)return relay()
     pc.addTrack(track,stream)
     await pc.setLocalDescription(await pc.createOffer())
     send({signal:{description:pc.localDescription}})
-    joinTimer=setTimeout(()=>end('Use the same Wi-Fi on both devices'),30000)
+    joinTimer=setTimeout(relay,6500)
   }catch(e){
-    if(stream)return end('Camera connection failed')
+    if(stream)return relay()
     message('Camera unavailable',e.name==='NotAllowedError'?'Allow camera access in your browser settings, then try again.':e.message)
   }finally{start.disabled=false}
 }
 flip.onclick=async()=>{
   flip.disabled=true;back=!back
   stream.getTracks().forEach(t=>t.stop())
-  try{await pc.getSenders()[0].replaceTrack(await camera())}
+  try{const track=await camera();if(!session.relay)await pc.getSenders()[0].replaceTrack(track)}
   catch{end('Could not switch cameras')}
   finally{flip.disabled=false}
 }
@@ -137,11 +215,15 @@ light.onclick=async()=>{
   }catch{notice('The camera light is unavailable.')}
 }
 function paired(){
-  clearInterval(deadline);notice("");setup()
+  clearInterval(deadline);notice("")
+  session.privateKey=exchange(session)
+  session.privateKey.catch(()=>end('Use a modern browser with HTTPS'))
+  if(window.RTCPeerConnection)setup()
+  else session.pending=true
   status('Paired')
   panelText(phone?'Share this camera':'Phone paired',phone?'The computer can view and capture images while you share. Keep this page open.':'Keep the phone page open. Use Zoom for a closer look and Capture to save a frame to this tab.','Disconnect',()=>end())
   if(phone){
-    message('Camera is off','Only start if you scanned the code on your own computer.')
+    message('Camera is off','Only share with your own PC. If needed, encrypted images will travel via the server using mobile data or Wi-Fi.')
     start.hidden=false
   }else message('Phone connected','Tap Start camera on your phone and allow camera access.')
 }
@@ -178,17 +260,18 @@ async function receive(d){
         tick();deadline=setInterval(tick,1000)
         if(location.hostname==='localhost'||location.hostname==='127.0.0.1')notice('Local test only. Use a public HTTPS address on the PC for phone pairing.')
       }else if(d.paired)paired()
-      else if(d.signal)await signal(d.signal)
+      else if(d.signal)await signal(d.signal).catch(()=>{if(d.signal.pub)end('Encryption setup failed');else relay()})
       else end(d.expired?'Code expired':d.invalid?'Code expired or already used':'Session ended')
     }catch{end('Unable to connect')}
 }
-zoom.oninput=()=>{video.style.transform='scale('+zoom.value+')';$('output').value=(+zoom.value).toFixed(1)+'×'}
+zoom.oninput=()=>{remote.style.transform=video.style.transform='scale('+zoom.value+')';$('output').value=(+zoom.value).toFixed(1)+'×'}
 snap.onclick=()=>{
-  const w=video.videoWidth,h=video.videoHeight,z=+zoom.value
+  const source=session.relay?remote:video
+  const w=source.videoWidth||source.width,h=source.videoHeight||source.height,z=+zoom.value
   if(!w||!h)return
   const c=document.createElement('canvas')
   c.width=Math.round(w/z);c.height=Math.round(h/z)
-  c.getContext('2d').drawImage(video,(w-c.width)/2,(h-c.height)/2,c.width,c.height,0,0,c.width,c.height)
+  c.getContext('2d').drawImage(source,(w-c.width)/2,(h-c.height)/2,c.width,c.height,0,0,c.width,c.height)
   c.toBlob(blob=>{
     if(!blob)return notice('Capture failed. Try again.')
     const item=document.createElement('article'),img=new Image(),a=document.createElement('a'),remove=document.createElement('button')
