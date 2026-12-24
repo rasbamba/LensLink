@@ -5,7 +5,7 @@ const server = http.createServer((req,res)=>{
   res.setHeader('Cache-Control','no-store')
   res.setHeader('Referrer-Policy','no-referrer')
   res.setHeader('Permissions-Policy','microphone=(), camera=(self)')
-  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'")
+  res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'")
   if(req.url==='/frame')return frame(req,res).catch(()=>res.destroy())
   if(req.url==='/pair')return pair(req,res).catch(()=>{res.writeHead(400);res.end()})
   if(!Object.hasOwn(files,req.url)){res.writeHead(404);return res.end()}
@@ -17,6 +17,7 @@ const invites=new Map(), clients=new Map()
 const token=()=>crypto.randomBytes(24).toString('base64url')
 function release(client){
   clients.delete(client.id)
+  client.socket?.terminate();client.peer?.socket?.terminate();client.wake?.()
   client.frame=null;client.peer && (client.peer.frame=null)
   if(client.key)invites.delete(client.key)
   if(client.peer){
@@ -97,8 +98,7 @@ async function frame(req,res){
       parts.push(part)
     }
     if(!client.peer||!clients.has(client.id)||size<29)return done(400)
-    client.peer.frame=Buffer.concat(parts)
-    client.peer.wake?.()
+    deliver(client.peer,Buffer.concat(parts))
     return done(204)
   }
   if(client.wake)return done(409)
@@ -113,3 +113,51 @@ async function frame(req,res){
   res.end(client.frame)
   client.frame=null
 }
+
+// Keep at most two frames in flight and replace unsent frames with the newest.
+function deliver(viewer,packet){
+  viewer.frame=packet
+  if(viewer.wake)return viewer.wake()
+  flush(viewer)
+}
+function flush(viewer){
+  const socket=viewer.socket
+  if(!viewer.frame||socket?.readyState!==1||socket.pending>=2)return
+  socket.pending++
+  socket.send(viewer.frame)
+  viewer.frame=null
+}
+const {WebSocketServer}=require('ws')
+const pipes=new WebSocketServer({server,path:'/stream',maxPayload:524288,perMessageDeflate:false})
+pipes.on('connection',(socket,req)=>{
+  socket.on('error',()=>socket.terminate())
+  if(!['https://'+req.headers.host,'http://'+req.headers.host].includes(req.headers.origin)||pipes.clients.size>450)return socket.terminate()
+  let client
+  const timer=setTimeout(()=>socket.terminate(),5000)
+  socket.on('close',()=>{
+    clearTimeout(timer)
+    if(client?.socket===socket)client.socket=null
+  })
+  socket.on('message',(buf,binary)=>{
+    if(!client){
+      if(binary||buf.length!==32)return socket.terminate()
+      const candidate=clients.get(buf.toString())
+      if(!candidate?.peer||candidate.socket)return socket.terminate()
+      client=candidate
+      clearTimeout(timer)
+      client.socket=socket
+      socket.pending=0
+      socket.send('ready')
+      if(!client.camera)flush(client)
+      return
+    }
+    if(!client.peer||client.socket!==socket)return socket.terminate()
+    if(client.camera&&binary&&buf.length>=29){
+      deliver(client.peer,buf)
+      socket.send('ok')
+    }else if(!client.camera&&!binary&&buf.toString()==='ok'&&socket.pending>0){
+      socket.pending--
+      flush(client)
+    }else socket.terminate()
+  })
+})

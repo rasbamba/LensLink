@@ -35,7 +35,54 @@ function relay(){
   notice('Using encrypted internet relay. Mobile data charges may apply.')
   pump(s).catch(()=>{if(s===session&&!ended)end('Internet relay interrupted')})
 }
+// The HTTPS path remains usable during setup and if a proxy blocks sockets.
+function openPipe(s){
+  if(!window.WebSocket)return
+  let ws
+  try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/stream')}catch{return}
+  s.pipe=ws
+  ws.binaryType='arraybuffer'
+  const timeout=setTimeout(()=>ws.close(),4000)
+  ws.onopen=()=>ws.send(s.id)
+  ws.onclose=()=>{clearTimeout(timeout);s.fast=false;s.packet=null;s.wake?.()}
+  ws.onmessage=e=>{
+    if(s!==session||ended)return
+    if(e.data==='ready'){
+      clearTimeout(timeout)
+      s.fast=true;s.sent=[];s.lastPacket=Date.now()
+    }else if(e.data==='ok')s.sent.shift()
+    else if(!phone){
+      if(s.packet)ws.send('ok')
+      s.packet=new Uint8Array(e.data)
+      s.lastPacket=Date.now()
+      s.wake?.()
+    }
+  }
+}
+async function nextFrame(s,options){
+  if(s.fast){
+    if(!s.packet)await new Promise(resolve=>{
+      const timer=setTimeout(resolve,1500)
+      s.wake=()=>{clearTimeout(timer);resolve()}
+    })
+    s.wake=null
+    if(!s.packet){
+      if(Date.now()-s.lastPacket>4500)s.pipe.close()
+      return
+    }
+    const packet=s.packet
+    s.packet=null
+    if(s.pipe.readyState===1)s.pipe.send('ok')
+    return packet
+  }
+  const result=await fetch('/frame',{...options,signal:AbortSignal.timeout(12000)})
+  if(result.status===204)return
+  if(!result.ok)throw Error('Download failed')
+  return new Uint8Array(await result.arrayBuffer())
+}
 async function pump(s){
+  openPipe(s)
+  $('#quality').hidden=!phone
   const active=()=>session===s&&!ended
   const canvas=document.createElement('canvas')
   const options={method:'POST',headers:{'X-Session':s.id},cache:'no-store'}
@@ -45,22 +92,30 @@ async function pump(s){
     if(begin-last>20000)throw Error('Stalled')
     if(phone){
       if(video.readyState<2||!video.videoWidth){await wait(100);continue}
-      const scale=Math.min(1,960/Math.max(video.videoWidth,video.videoHeight))
+      if(s.fast&&(s.sent.length>=2||s.pipe.bufferedAmount>65536)){
+        if(begin-s.sent[0]>3500)s.pipe.close()
+        await wait(12);continue
+      }
+      const scale=Math.min(1,(detail?960:640)/Math.max(video.videoWidth,video.videoHeight))
       const w=Math.round(video.videoWidth*scale),h=Math.round(video.videoHeight*scale)
       if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
       canvas.getContext('2d').drawImage(video,0,0,w,h)
-      const jpg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.76))
+      const jpg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',detail?.79:.6))
       const iv=crypto.getRandomValues(new Uint8Array(12))
       const frame=await crypto.subtle.encrypt({name:'AES-GCM',iv},s.secret,await jpg.arrayBuffer())
       if(!active())return
-      const result=await fetch('/frame',{...options,body:new Blob([iv,frame]),signal:AbortSignal.timeout(12000)})
-      if(!result.ok)throw Error('Upload failed')
-      await wait(Math.max(0,160-(Date.now()-begin)))
+      const packet=new Blob([iv,frame])
+      if(s.fast&&s.pipe.readyState===1){
+        s.pipe.send(packet)
+        s.sent.push(Date.now())
+      }else{
+        const result=await fetch('/frame',{...options,body:packet,signal:AbortSignal.timeout(12000)})
+        if(!result.ok)throw Error('Upload failed')
+      }
+      await wait(Math.max(0,(detail?110:66)-(Date.now()-begin)))
     }else{
-      const result=await fetch('/frame',{...options,signal:AbortSignal.timeout(12000)})
-      if(result.status===204)continue
-      if(!result.ok)throw Error('Download failed')
-      const data=new Uint8Array(await result.arrayBuffer())
+      const data=await nextFrame(s,options)
+      if(!data)continue
       const jpg=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.slice(0,12)},s.secret,data.slice(12))
       const image=await createImageBitmap(new Blob([jpg],{type:'image/jpeg'}))
       if(!active()){image.close();return}
@@ -72,6 +127,7 @@ async function pump(s){
       snap.disabled=zoom.disabled=false
     }
     last=Date.now()
+    if(active())s.frames=(s.frames||0)+1
     if(first&&active()){first=false;status('Live · Relay')}
   }
 }
@@ -99,7 +155,7 @@ async function run(current){
     if(!active())return
     await receive(first)
     while(active()){
-      await new Promise(resolve=>setTimeout(resolve,pc?.connectionState==='connected'?2500:650))
+      await new Promise(resolve=>setTimeout(resolve,current.relay||pc?.connectionState==='connected'?1800:350))
       if(!active())return
       const {events}=await request({id:current.id,poll:true})
       for(const event of events){
@@ -121,6 +177,7 @@ function panelText(title,description,label,action){
 function end(reason='Session ended'){
   if(ended)return
   ended=true
+  session?.pipe?.close();$("#quality").hidden=true
   remote.hidden=true;remote.width=1;remote.height=1
   clearTimeout(disconnectTimer);clearTimeout(joinTimer);clearInterval(deadline)
   stream?.getTracks().forEach(t=>t.stop())
@@ -143,7 +200,10 @@ function setup(){
   pc=new RTCPeerConnection({iceServers:[]})
   const peer=pc
   peer.onicecandidate=e=>{if(e.candidate&&peer===pc)send({signal:{candidate:e.candidate}})}
-  peer.ontrack=e=>{video.srcObject=e.streams[0]}
+  peer.ontrack=e=>{
+    video.srcObject=e.streams[0]
+    try{if('jitterBufferTarget' in e.receiver)e.receiver.jitterBufferTarget=0}catch{}
+  }
   peer.onconnectionstatechange=()=>{
     if(ended||peer!==pc||session.relay)return
     if(peer.connectionState==='connected'){clearTimeout(disconnectTimer);live()}
@@ -163,7 +223,7 @@ async function signal(data){
   if(data.description){
     if(!phone){
       message('Camera started','Trying a direct connection, then the internet relay.')
-      joinTimer=setTimeout(relay,8000)
+      joinTimer=setTimeout(relay,5500)
     }
     await peer.setRemoteDescription(data.description)
     if(!phone){
@@ -195,7 +255,7 @@ start.onclick=async()=>{
     pc.addTrack(track,stream)
     await pc.setLocalDescription(await pc.createOffer())
     send({signal:{description:pc.localDescription}})
-    joinTimer=setTimeout(relay,6500)
+    joinTimer=setTimeout(relay,4000)
   }catch(e){
     if(stream)return relay()
     message('Camera unavailable',e.name==='NotAllowedError'?'Allow camera access in your browser settings, then try again.':e.message)
@@ -264,14 +324,27 @@ async function receive(d){
       else end(d.expired?'Code expired':d.invalid?'Code expired or already used':'Session ended')
     }catch{end('Unable to connect')}
 }
-zoom.oninput=()=>{remote.style.transform=video.style.transform='scale('+zoom.value+')';$('output').value=(+zoom.value).toFixed(1)+'×'}
+let mirrored=false,detail=false
+$('#mirror').onclick=()=>{
+  mirrored=!mirrored
+  $('#mirror').setAttribute('aria-pressed',String(mirrored))
+  $('#mirror').textContent=mirrored?'Mirror on':'Mirror off'
+  zoom.oninput()
+}
+$('#quality').onclick=()=>{
+  detail=!detail
+  $('#quality').textContent=detail?'Detail mode':'Speed mode'
+}
+zoom.oninput=()=>{remote.style.transform=video.style.transform='scale('+zoom.value+') scaleX('+(mirrored?-1:1)+')';$('output').value=(+zoom.value).toFixed(1)+'×'}
 snap.onclick=()=>{
   const source=session.relay?remote:video
   const w=source.videoWidth||source.width,h=source.videoHeight||source.height,z=+zoom.value
   if(!w||!h)return
   const c=document.createElement('canvas')
   c.width=Math.round(w/z);c.height=Math.round(h/z)
-  c.getContext('2d').drawImage(source,(w-c.width)/2,(h-c.height)/2,c.width,c.height,0,0,c.width,c.height)
+  const ctx=c.getContext('2d')
+  if(mirrored){ctx.translate(c.width,0);ctx.scale(-1,1)}
+  ctx.drawImage(source,(w-c.width)/2,(h-c.height)/2,c.width,c.height,0,0,c.width,c.height)
   c.toBlob(blob=>{
     if(!blob)return notice('Capture failed. Try again.')
     const item=document.createElement('article'),img=new Image(),a=document.createElement('a'),remove=document.createElement('button')

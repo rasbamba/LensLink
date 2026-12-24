@@ -25,6 +25,8 @@
 <label id="zoomLabel">Zoom <input type="range" min="1" max="4" step=".1" value="1" disabled><output>1.0×</output></label>
 <button id="snap" disabled><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg>Capture</button>
 <button id="light" hidden>Light off</button><button id="flip" hidden>Flip</button>
+<button id="mirror" aria-pressed="false">Mirror off</button>
+<button id="quality" hidden>Speed mode</button>
 <button id="full" aria-label="Toggle full screen" title="Full screen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
 </div>
 </section>
@@ -40,5 +42,5 @@
 <section id="photos"><h2>Captures <span id="count">0</span></h2>
 <div id="gallery"><p id="placeholder">Your photos will appear here. Download them before closing this tab.</p></div></section>
 </main>
-<dialog><h2>How it works</h2><ol><li>Open LensLink on your computer. Both devices need internet. Different networks work with the encrypted relay.</li><li>Scan the QR code with your phone or send yourself the pairing link. Keep it private.</li><li>Tap Start camera and allow camera access. Keep the phone page open.</li><li>Use Zoom on the PC to enlarge the center. Capture saves that crop to this tab. Download photos you want to keep.</li></ol><p>For close-ups, start a little farther away and move slowly until the image is sharp. Use Light if available.</p><form method="dialog"><button>Got it</button></form></dialog>
+<dialog><h2>How it works</h2><ol><li>Open LensLink on your computer. Both devices need internet. Different networks work with the encrypted relay.</li><li>Scan the QR code with your phone or send yourself the pairing link. Keep it private.</li><li>Tap Start camera and allow camera access. Keep the phone page open.</li><li>Use Zoom on the PC to enlarge the center. Capture saves that crop to this tab. Download photos you want to keep.</li><li>Mirror flips this screen horizontally. Photos match the computer view. On the phone, tap Speed mode to switch to Detail mode for a sharper relay picture.</li></ol><p>For close-ups, start a little farther away and move slowly until the image is sharp. Use Light if available.</p><form method="dialog"><button>Got it</button></form></dialog>
 </body></html>
